@@ -555,6 +555,7 @@ export default {
           UserCode: model.UserCode,
           GameName: model.GameName,
           RoleName: model.RoleName,
+          RoleCode: model.RoleCode,
           AreaName: model.AreaName,
           AreaCode: model.AreaCode,
           userId: model.userId,

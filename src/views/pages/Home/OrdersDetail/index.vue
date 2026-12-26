@@ -75,7 +75,7 @@
           placeholder='请输入区服',
           clearable
         )
-      el-form-item(label='支付时间:', v-if='OS.isPc')
+      el-form-item(label='支付时间:', v-if='OS.isPc || userInfo.isAdmin')
         CommonDatePicker.w300(
           :start.sync='model.startTime',
           :end.sync='model.endTime',
@@ -96,6 +96,14 @@
         type='primary',
         @click='reset'
       ) 重置
+      el-tooltip(v-if='userInfo.isAdmin', content='按当前筛选条件导出全部订单，支付日期最多选择连续两个月', placement='top')
+        el-button.mgl2.h30(
+          icon='el-icon-download',
+          type='success',
+          :loading='exporting',
+          :disabled='exporting',
+          @click='downloadOrders'
+        ) {{ exporting ? '正在导出' : '导出 Excel' }}
       el-checkbox.mgt1(
         :class='OS.isPc ? "" : "mgb3"',
         v-model='searchMyData',
@@ -144,11 +152,14 @@
 import { mapGetters } from 'vuex'
 import fetchListMixin from '@/mixins/fetchListMixin'
 import dptListMixin from '@/mixins/dptListMixin'
+import { exportOrders } from '@/api/orderExport'
+const { validateOrderExportDates, buildOrderExportParams } = require('@/api/orderExportParams')
 export default {
   name: 'MyOrders',
   mixins: [dptListMixin, fetchListMixin],
   data () {
     return {
+      exporting: false,
       listApiForMixin: 'getDptGameOrders',
       dtpApi: 'getDptGameOrders',
       myApi: 'getGameOrders',
@@ -201,6 +212,49 @@ export default {
     },
   },
   methods: {
+    async downloadOrders () {
+      if (!this.userInfo.isAdmin || this.exporting) return
+      const error = validateOrderExportDates(this.model)
+      if (error) {
+        this.$vgo.tip(error, 'warning')
+        return
+      }
+      const onlyMine = this.searchMyData || !this.canQueryDepartmentData
+      const params = buildOrderExportParams(this.model, onlyMine)
+      this.exporting = true
+      try {
+        const response = await exportOrders(params)
+        const url = window.URL.createObjectURL(response.data)
+        const link = document.createElement('a')
+        link.style.display = 'none'
+        link.href = url
+        link.download = `订单明细_${params.startTime.slice(0, 10)}_${params.endTime.slice(0, 10)}.xlsx`
+        document.body.appendChild(link)
+        try {
+          link.click()
+        } finally {
+          link.remove()
+          window.setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+        }
+      } catch (err) {
+        let message = err.code === 'ECONNABORTED' ? '导出超时，请缩小日期范围后重试' : '导出失败，请稍后重试'
+        const response = err.response
+        if (response) {
+          if (response.status === 401) message = '登录已过期，请重新登录'
+          else if (response.status === 403) message = '仅超级管理员可导出订单'
+          else if (response.status === 429) message = '已有订单导出正在生成，请稍后重试'
+          else if (response.status === 400 || response.status === 422) {
+            try {
+              const body = JSON.parse(await response.data.text())
+              message = body.message || body.detail || message
+            } catch (_) { /* Keep the fallback message for non-JSON errors. */ }
+          }
+        }
+        this.$vgo.tip(message, 'error')
+      } finally {
+        this.exporting = false
+      }
+    },
     getOrderSummaries ({ columns }) {
       return columns.map((column, index) => {
         if (index === 0) return '合计'
